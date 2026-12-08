@@ -21,7 +21,6 @@ const SPEED = { working: 62, idle: 28 }; // px per second
 const SLEEP_AFTER = 3 * 60 * 1000;
 const ACT_MS = [1400, 2600]; // how long a working character fights between marches
 const MIN_STOP = 1200; // a stop lasts at least this long; a quick attack then stands idle for the rest
-const TAG_AHEAD = 400; // ms: labels about to collide hide this early (tick runs every 250 ms)
 const BY_KEY = Object.fromEntries(CAST.map((c) => [c.key, c]));
 
 // ---- who is who -------------------------------------------------------------------
@@ -242,8 +241,6 @@ export default class StarWarsAgents extends View {
     // A resting pointer never starts a hover (a character walking under it just walks on), but the
     // hovered one is let go if it's no longer under the pointer (its pose changed, or it was dropped away).
     if (this.pointer && this.hover && !this.drag && !this.hitAt(this.pointer, this.scale ?? 1, this.hover)) this.setHover(null, cx);
-    const tags = [...this.placeTags(list, tabs, keys, now)].sort().join("|");
-    if (tags !== this.tags) { this.tags = tags; changed = true; }
     if (changed) cx.notify();
   }
 
@@ -501,29 +498,6 @@ export default class StarWarsAgents extends View {
     this.setHover(next, cx);
   }
 
-  // Which name labels fit without overlapping, most important first. Checked at `now` and a little
-  // ahead, so a label hides before two marching characters meet rather than after; tick() re-runs it
-  // and redraws only when the set changes.
-  placeTags(list, tabs, keys, now) {
-    const at = (m, t) => (m.moving ? m.from + (m.target - m.from) * clamp((t - m.start) / m.dur, 0, 1) : m.x);
-    const rank = (a) => (this.hover === a.address ? 0 : a.status === "blocked" ? 1 : a.status === "done" ? 2 : a.focused ? 3 : 4);
-    const placed = [];
-    const show = new Set();
-    for (const a of [...list].sort((x, y) => rank(x) - rank(y))) {
-      const m = this.chars[a.address];
-      const xs = m ? [at(m, now), at(m, now + TAG_AHEAD)] : [this.width / 2, this.width / 2];
-      const c = BY_KEY[keys[a.address]];
-      const text = tagOf(a, tabs); // the label is always the agent's title; the name shows in the pill
-      const half = Math.min(SLOT - 8, text.length * 6 + 18) / 2;
-      const clear = (p) => xs.every((x, i) => x + half + 6 < p[i] - p[2] || x - half - 6 > p[i] + p[2]);
-      if (placed.every(clear)) {
-        placed.push([...xs, half]);
-        show.add(a.address);
-      }
-    }
-    return show;
-  }
-
   openPicker(a, key, tag) {
     openOverlay({ mod: MOD, kind: "dialog", width: 640, height: 560, props: { picker: true, slot: slotOf(a), current: key, tag } });
   }
@@ -595,7 +569,6 @@ export default class StarWarsAgents extends View {
     }
 
     const order = [...list].sort((a, b) => (this.chars[a.address]?.x ?? 0) - (this.chars[b.address]?.x ?? 0));
-    const showTag = this.placeTags(list, tabs, keys, now);
 
     for (const a of order) {
       const c = BY_KEY[keys[a.address]];
@@ -628,7 +601,6 @@ export default class StarWarsAgents extends View {
             .text_color(t.foreground).text_size(10.5).child(c.name)
         : null;
 
-      const name = tag;
       root.child(
         div()
           .id(`sw-${a.address}`)
@@ -639,12 +611,13 @@ export default class StarWarsAgents extends View {
           .child(body)
           .when(!!bubble, (el) =>
             el.child(h_flex().absolute().left(0).w(SLOT).top(Math.max(2, headY - 22)).justify_center().text_size(12.5).child(bubble)))
-          .when(showTag.has(a.address), (el) => el.child(
+          // Only the focused agent is labelled.
+          .when(Boolean(a.focused), (el) => el.child(
             h_flex()
               .absolute().left(4).w(SLOT - 8).top(ground + 6).h(LABEL_H)
               .justify_center().items_center().gap(4)
               .child(div().flex_none().size(6).rounded_full().bg(t[a.status] ?? t.idle))
-              .child(div().min_w(0).truncate().text_size(10.5).text_color(hovered || a.focused ? t.foreground : t.muted).child(name)),
+              .child(div().min_w(0).truncate().text_size(10.5).text_color(t.foreground).child(tag)),
           )),
       );
     }

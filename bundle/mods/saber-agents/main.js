@@ -12,7 +12,7 @@ import { MISSES, helperFailure, helperReply, timed } from "./poll.js";
 import { findSession, terminalFacts } from "./session.js";
 import { loadBetween } from "./load.js";
 import { holdDone } from "./hold.js";
-import { reactor } from "./reactor.js";
+import { portrait } from "./portrait.js";
 
 // Per-agent meters: Oscar (prompt-cache countdown), Cookie (context %), Count (session time). Claude Code agents only.
 // Polled here and published for saber-spaces, which shows them on the space; agent rows show none. A working agent's
@@ -23,7 +23,7 @@ const DOING_WINDOW_MS = 30 * 60000;
 const HC_MS = 8000;
 const HELPER_MS = 20000;
 const HELPER = () => `${appHome()}/mods/saber-agents/herd.py`;
-// CPU and memory: each local agent's process tree, shown as a reactor core at the right of its row, and the whole PC's, published
+// CPU and memory: each local agent's process tree, shown as its character's glowing head at the right of its row, and the whole PC's, published
 // as shared "saber.pc" for window-controls.
 const LOAD_MS = 5000;
 const LOADER = () => `${appHome()}/mods/saber-agents/load.py`;
@@ -548,7 +548,7 @@ export default class Agents extends View {
         const left = contextLeft(pct);
         contextTip = `Context: ${left}% left`;
         const color = t[saberTone(left)] ?? saberTone(left);
-        // Awaiting orders: the blade is red. Otherwise it keeps its context colour. It glows steadily: the reactor core does the pulsing.
+        // Awaiting orders: the blade is red. Otherwise it keeps its context colour. It glows steadily: the portrait does the pulsing.
         const blocked = a.status === "blocked";
         meterParts.push(saberBar(t, left, blocked ? t.blocked : color, lit, hiltFor(a.address), { reach: this.reach(a.address) }));
       }
@@ -606,7 +606,8 @@ export default class Agents extends View {
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         // Hovered: a close x in the corner.
         .when(this.hovered === a.address, el => el.child(close))
-        .child(reactor(`load-${a.address}`, this.load[a.address]));
+        // Its character, as starwars-agents assigns it.
+        .child(portrait(t, `load-${a.address}`, shared("starwars-agents")?.panes?.[a.pane], this.load[a.address]));
     };
 
     // Groups in list order: spaces (grouped) or priority sections. Agents of a
