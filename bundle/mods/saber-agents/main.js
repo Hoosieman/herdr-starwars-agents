@@ -91,7 +91,7 @@ const SORTS = [
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
 const SECTION = SECTION_NAMES;
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
-// States that keep a saber lit on their own: at work (humming) and awaiting orders (pulsing red).
+// States that keep a saber lit on their own: at work and awaiting orders (red).
 const ACTIVE = new Set(["working", "blocked"]);
 
 // The row's leading mark is its state, by shape and color: a pulsing diamond
@@ -548,9 +548,9 @@ export default class Agents extends View {
         const left = contextLeft(pct);
         contextTip = `Context: ${left}% left`;
         const color = t[saberTone(left)] ?? saberTone(left);
-        // Awaiting orders: the blade is red and pulses. Hyperspace (working): the blade keeps its context colour and pulses the same way.
+        // Awaiting orders: the blade is red. Otherwise it keeps its context colour. It glows steadily: the reactor core does the pulsing.
         const blocked = a.status === "blocked";
-        meterParts.push(saberBar(t, left, blocked ? t.blocked : color, lit, hiltFor(a.address), { reach: this.reach(a.address), pulse: blocked || a.status === "working" }));
+        meterParts.push(saberBar(t, left, blocked ? t.blocked : color, lit, hiltFor(a.address), { reach: this.reach(a.address) }));
       }
       const meterRow = !collapsed && meterParts.length ? h_flex().id(`saber-${a.address}`).min_w(0).gap(6).items_center().tooltip(contextTip).children(meterParts) : null;
       // Just the agent's title (the tab name Auto Title gives it), never the space's folder path. A leading
