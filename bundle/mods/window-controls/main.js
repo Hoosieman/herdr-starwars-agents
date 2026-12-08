@@ -7,6 +7,7 @@ import { h_flex } from "gpui-base";
 import { run, theme, window, home, readTextFile, shared } from "herdr";
 import { LIMITS_FILE, parseLimits } from "./limits.js";
 import { usageStaff } from "./usage-saber.js";
+import { PrWatch } from "./prs.js";
 import { CPU, MEM, cells, heat } from "./cells.js";
 
 const stop = (_e, cx) => cx.stop_propagation();
@@ -35,6 +36,8 @@ export default class WindowControls extends View {
     this.limits = null;
     this.hover = false;
     this.lit = null; // { at, dir }: the blades igniting (dir 1) or retracting (dir -1), while in motion
+    this.prs = new PrWatch();
+    this.prs.start(cx);
     this.load(cx);
     cx.timer.every(POLL_MS, (cx) => this.load(cx));
   }
@@ -83,12 +86,17 @@ export default class WindowControls extends View {
       .gap(6).rounded(6).text_size(12.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(child);
     const pc = pcCells(t);
+    const prs = this.prs.chip(t);
     const icon = (name) => svg(`mods/tabs/${name}.svg`).size(16);
-    // Two equal flex sides keep the staff centred in the strip whatever the buttons on the right take.
+    // The staff is centred between the PC's load and the PRs to review, by equal room either side of it.
+    const room = () => div().flex_1().min_w(0);
     return h_flex().size_full().px(8).gap(2).items_center().bg(t.chrome)
-      .child(h_flex().flex_1().min_w(0).overflow_hidden().items_center().justify_start().when(Boolean(pc), (el) => el.child(pc)))
+      .when(Boolean(pc), (el) => el.child(pc.ml(12)))
+      .child(room())
       .child(usageStaff(t, this.limits, this.reach(), (on, cx) => this.setHover(on, cx)))
-      .child(h_flex().flex_1().min_w(0).gap(2).items_center().justify_end()
+      .child(room())
+      .when(Boolean(prs), (el) => el.child(prs.mr(16)))
+      .child(h_flex().flex_none().gap(2).items_center()
         .child(button("files", h_flex().gap(6).items_center().child(svg("mods/files/file.svg").size(14)).child("Files"),
           () => { run("layout.select", { stack: "panel-body", child: "files" }); run("layout.toggle", { id: "panel" }); }))
         .when(w?.buttons, (el) => el

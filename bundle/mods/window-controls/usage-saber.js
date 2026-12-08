@@ -36,10 +36,10 @@ function staffHilt() {
     .child(div().w(3).h(5).bg("#1e2025"));
 }
 
-// One blade, BLADE_W px of room (the sidebar's run about 150), BLADE_H px tall, lit to `left`% out from the hilt:
+// One blade, BLADE_W px of room, BLADE_H px tall, lit to `left`% out from the hilt:
 // glow, coloured edge and a white core; the unlit rest is a faint track. `side` "left" grows leftward from the hilt.
 // `reach` (0 to 1) is how far the blade is out of the hilt: 0 is the track alone.
-const BLADE_W = 240;
+const BLADE_W = 160;
 const BLADE_H = 14;
 const HALO = 6;
 // The emitter's extra glow: [length px, opacity] of each faint copy, longest first.
@@ -91,8 +91,8 @@ function blade(t, left, color, side, reach = 1) {
 export function usageStaff(t, l, reach, onHover) {
   const tone = (w) => { const k = saberTone(w.left); return t[k] ?? k; };
   const side = (w, s) => (w ? blade(t, w.left, tone(w), s, reach) : blade(t, 0, t.dim, s, 0).opacity(0.3));
-  // Fixed-width label slots, so the staff stays centred whatever the numbers read.
-  const info = (name, w, align) => div().w(132).flex_none().whitespace_nowrap().text_size(11.5)
+  // Labels as wide as their text, so the staff and its labels are centred as one.
+  const info = (name, w, align) => div().flex_none().whitespace_nowrap().text_size(11.5)
     .child(w
       ? h_flex().gap(5).when(align === "right", (r) => r.justify_end())
         .child(div().text_color(t.muted).child(name))

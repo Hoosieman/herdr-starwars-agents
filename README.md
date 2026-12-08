@@ -11,6 +11,7 @@ the Star Wars sprites belong to Lucasfilm, so don't make this repo public or add
 | Agents list with saber context bars | `bundle/mods/saber-agents` | `mods/saber-agents` |
 | Spaces list | `bundle/mods/saber-spaces` | `mods/saber-spaces` |
 | Title strip (Claude usage saberstaff; Files toggle; window buttons on Windows) | `bundle/mods/window-controls` | `mods/window-controls` |
+| PR review list, and what finds them | `bundle/mods/pr-reviews` | `mods/pr-reviews` |
 | Layout | `bundle/layouts/starwars.json` | `layouts/starwars.json` |
 | Theme | `bundle/themes/saber-night.json` | `themes/saber-night.json` |
 
