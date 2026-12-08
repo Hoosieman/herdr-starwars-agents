@@ -8,8 +8,11 @@ import { GLYPH, formatSession } from "./meters.js";
 
 const TICK_MS = 30000;
 import { bigModels, contextPercent } from "./usage.js";
-import { helperFailure, helperReply, timed } from "./poll.js";
+import { MISSES, helperFailure, helperReply, timed } from "./poll.js";
 import { findSession, terminalFacts } from "./session.js";
+import { loadBetween } from "./load.js";
+import { holdDone } from "./hold.js";
+import { reactor } from "./reactor.js";
 
 // Per-agent meters: Oscar (prompt-cache countdown), Cookie (context %), Count (session time). Claude Code agents only.
 // Polled here and published for saber-spaces, which shows them on the space; agent rows show none. A working agent's
@@ -20,6 +23,10 @@ const DOING_WINDOW_MS = 30 * 60000;
 const HC_MS = 8000;
 const HELPER_MS = 20000;
 const HELPER = () => `${appHome()}/mods/saber-agents/herd.py`;
+// CPU and memory: each local agent's process tree, shown as a reactor core at the right of its row, and the whole PC's, published
+// as shared "saber.pc" for window-controls.
+const LOAD_MS = 5000;
+const LOADER = () => `${appHome()}/mods/saber-agents/load.py`;
 const isClaude = (a) => a.program?.key === "claude" || a.app === "claude-code";
 
 function find(node, id) {
@@ -87,14 +94,6 @@ const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
 // States that keep a saber lit on their own: at work (humming) and awaiting orders (pulsing red).
 const ACTIVE = new Set(["working", "blocked"]);
 
-function duration(ms) {
-  const m = Math.floor(ms / 60000);
-  if (m < 1) return "1m";
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
-}
-
 // The row's leading mark is its state, by shape and color: a pulsing diamond
 // needs you, a spinning arc is working, a dot is done, a ring is idle.
 // Saber-spaces draws the same marks (keep the two in step).
@@ -104,6 +103,7 @@ export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu) return;
     this.folded = new Set();
+    this.hold = {};
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
     this.pendingPins = JSON.parse(localStorage.getItem("pins") ?? "[]");
@@ -118,6 +118,14 @@ export default class Agents extends View {
     this.reading = false;
     this.pollMeters(cx);
     cx.timer.every(POLL_MS, (cx) => this.pollMeters(cx));
+    this.load = {}; // address -> { cpu, gb }
+    this.pids = new Map(); // address -> its terminal's own process, fixed for the terminal's life
+    this.lastLoad = null; // the load.py reading before
+    this.loadMisses = 0;
+    this.loading = false;
+    this.pollLoad(cx);
+    cx.timer.after(1500, (cx) => this.pollLoad(cx)); // percentages need two readings
+    cx.timer.every(LOAD_MS, (cx) => this.pollLoad(cx));
     // A data timer: every 30 s, enough for the times on the rows (no cache countdown is shown).
     const tick = (cx) => {
       cx.notify();
@@ -132,6 +140,49 @@ export default class Agents extends View {
     cx.spawn(async (cx) => {
       try { await this.loadMeters(cx); } catch (e) { console.log(`saber-agents meters: ${e?.message ?? e}`); } finally { this.reading = false; }
     });
+  }
+
+  pollLoad(cx) {
+    if (this.loading) return;
+    this.loading = true;
+    cx.spawn(async (cx) => {
+      try {
+        await this.readLoad(cx);
+        this.loadMisses = 0;
+      } catch (e) {
+        console.log(`saber-agents load: ${e?.message ?? e}`);
+        // A stale number reads as a live one: after a few misses show none.
+        if (++this.loadMisses === MISSES) this.showLoad({}, null, cx);
+      } finally { this.loading = false; }
+    });
+  }
+
+  async readLoad(cx) {
+    const sleep = (ms) => cx.sleep(ms);
+    const mine = agents().filter((a) => !a.address.includes("/")).map((a) => a.address);
+    const hcTimed = (args) => timed(hc(args), HC_MS, `hc ${args[0]}`, sleep);
+    await Promise.all(mine.filter((k) => !this.pids.has(k)).map(async (k) => {
+      const pid = (await terminalFacts({ hc: hcTimed }, k))?.pid;
+      if (Number.isInteger(pid) && pid > 0) this.pids.set(k, pid);
+    }));
+    for (const k of this.pids.keys()) if (!mine.includes(k)) this.pids.delete(k);
+    const r = await timed(exec("python3", ["-I", "-S", LOADER(), ...[...this.pids.values()].map(String)]), HC_MS, "load.py", sleep);
+    if (r.code !== 0) throw new Error(`load.py: ${String(r.stderr).trim().split("\n").at(-1)}`);
+    const now = JSON.parse(r.stdout);
+    if (!now) return; // not Windows
+    const load = loadBetween(this.lastLoad, now);
+    this.lastLoad = now;
+    if (!load) return;
+    const next = {};
+    for (const [k, pid] of this.pids) if (load.trees[pid]) next[k] = load.trees[pid];
+    this.showLoad(next, load.pc, cx);
+  }
+
+  showLoad(next, pc, cx) {
+    if (JSON.stringify(pc) !== JSON.stringify(shared("saber.pc") ?? null)) setShared("saber.pc", pc);
+    if (JSON.stringify(next) === JSON.stringify(this.load)) return;
+    this.load = next;
+    cx.notify();
   }
 
   async loadMeters(cx) {
@@ -298,7 +349,7 @@ export default class Agents extends View {
       .id(`sub-${k.address}`)
 
       .when(st === "idle" && !on, (el) => el.opacity(DOCKED_OPACITY))
-      .pl(39)
+      .pl(compact ? 16 : 39)
       .pr(8)
       .rounded(8)
       .h(26)
@@ -326,7 +377,8 @@ export default class Agents extends View {
     if (props()?.sortMenu) return this.sortMenu(t);
     const collapsed = narrow();
     const sort = sortOf();
-    let list = agents();
+    // A finished agent stays in Complete while it is the one being looked at.
+    let list = holdDone(this.hold, agents(), Date.now());
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     const all = terminals();
     this.migratePins(all);
@@ -438,10 +490,7 @@ export default class Agents extends View {
           .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(t.muted).child(String(i + 1)))
           .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a)));
       }
-      const when = this.since(a);
       const idle = a.status === "idle" && !a.focused;
-      // The time since the last change is always the same dim gray, whatever the state.
-      const waitColor = t.dim;
       const isPinned = a.pinned;
       const pin = div()
         .id(`pin-${a.address}`)
@@ -487,23 +536,23 @@ export default class Agents extends View {
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || isPinned;
       // This agent's own meters, under its name. The saber is lit for the focused agent and every agent in
-      // hyperspace (working); the others show the hilt and the faint track, and hovering one ignites it to its level. The context left shows small beside every blade.
+      // hyperspace (working); the others show the hilt and the faint track, and hovering one ignites it to its level. Hovering a saber says how much context is left.
       const m = this.meters[a.address];
       const lit = a.focused || this.hovered === a.address || ACTIVE.has(a.status) || this.retracting(a.address);
       const meterParts = [];
+      let contextTip = null; // shown while the saber is hovered
       // A Claude Code agent with no context reading yet (a new session, before its first answer) has its whole
       // context left: it shows a full blade at 100% rather than nothing.
       const pct = m?.pct ?? (isClaude(a) ? 0 : null);
       if (pct != null) {
         const left = contextLeft(pct);
+        contextTip = `Context: ${left}% left`;
         const color = t[saberTone(left)] ?? saberTone(left);
-        // Awaiting orders: the blade is red and pulses. Hyperspace (working): the blade keeps its context colour and pulses the same way. The percentage keeps the context colour either way.
+        // Awaiting orders: the blade is red and pulses. Hyperspace (working): the blade keeps its context colour and pulses the same way.
         const blocked = a.status === "blocked";
         meterParts.push(saberBar(t, left, blocked ? t.blocked : color, lit, hiltFor(a.address), { reach: this.reach(a.address), pulse: blocked || a.status === "working" }));
-        // A fixed, right-aligned slot so every row's percentage lines up, whatever the number ("5%" to "100%").
-        meterParts.push(div().w(24).flex_none().text_right().whitespace_nowrap().text_size(9).text_color(color).opacity(0.8).child(`${left}%`));
       }
-      const meterRow = !collapsed && meterParts.length ? h_flex().min_w(0).gap(6).items_center().children(meterParts) : null;
+      const meterRow = !collapsed && meterParts.length ? h_flex().id(`saber-${a.address}`).min_w(0).gap(6).items_center().tooltip(contextTip).children(meterParts) : null;
       // Just the agent's title (the tab name Auto Title gives it), never the space's folder path. A leading
       // "3 · " tab number is dropped; an untitled tab falls back to the program name.
       const raw = String(label(a) ?? "").replace(/^\d+\s*·\s*/, "").trim();
@@ -513,7 +562,7 @@ export default class Agents extends View {
 
         .when(a.status === "idle" && !a.focused && this.hovered !== a.address, (el) => el.opacity(DOCKED_OPACITY))
         .px(8)
-        .h(meterRow ? 46 : 30)
+        .h(meterRow ? 46 : 34)
         .flex_none()
         .rounded(8)
         .items_center()
@@ -542,24 +591,22 @@ export default class Agents extends View {
           cx.stop_propagation();
           openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "agent", target: { tab: a.tab, pane: a.pane } } });
         })
-        .child(div().id(`agent-fold-${a.address}`)
+        // The section header says the state (Hyperspace, Docked...); only a row without one carries its own mark.
+        .when(!byPriority || isPinned, (row) => row.child(div().id(`agent-fold-${a.address}`)
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
             cx.notify();
-          })).child(stateMark(t, a.status)))
+          })).child(stateMark(t, a.status))))
         .child(v_flex().flex_1().min_w(0).gap(2).justify_center()
           .child(h_flex().min_w(0).gap(5).items_center()
             .child(div().min_w(0).truncate().tooltip(name).text_color(a.focused ? t.foreground : t.muted).child(name)))
           .when(Boolean(meterRow), el => el.child(meterRow)))
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
-        // One fixed slot for the time (or the pin button while hovered), so the saber and its percentage line up
-        // on every row whatever the time reads ("1m", "48m") and don't move on hover.
+        // Hovered: a close x in the corner.
         .when(this.hovered === a.address, el => el.child(close))
-        // The time stays put on hover; the only hover control is the close x in the corner (no pin button).
-        .child(h_flex().w(30).flex_none().justify_end().items_center()
-          .when(Boolean(when), el => el.child(div().flex_none().whitespace_nowrap().text_size(11).text_color(waitColor).child(duration(now - when)))));
+        .child(reactor(`load-${a.address}`, this.load[a.address]));
     };
 
     // Groups in list order: spaces (grouped) or priority sections. Agents of a

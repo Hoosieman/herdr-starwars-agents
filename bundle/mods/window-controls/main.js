@@ -4,9 +4,10 @@
 // (window_drag).
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { run, theme, window, home, readTextFile } from "herdr";
+import { run, theme, window, home, readTextFile, shared } from "herdr";
 import { LIMITS_FILE, parseLimits } from "./limits.js";
 import { usageStaff } from "./usage-saber.js";
+import { CPU, MEM, cells, heat } from "./cells.js";
 
 const stop = (_e, cx) => cx.stop_propagation();
 const POLL_MS = 30000;
@@ -14,6 +15,20 @@ const POLL_MS = 30000;
 // RETRACT_MS easing in.
 const IGNITE_MS = 800;
 const RETRACT_MS = 350;
+
+// The whole PC's CPU and memory as two banks of power cells, from saber-agents' readings (shared "saber.pc").
+const BANK = 8;
+function pcCells(t) {
+  const p = shared("saber.pc");
+  if (!p?.total) return null;
+  const mem = Math.round((p.used / p.total) * 100);
+  const bank = (label, pct, hot, critical, color) => cells(t, { label, text: `${pct}%`, lit: Math.round((pct / 100) * BANK), count: BANK,
+    color: heat(pct, hot, critical, color), size: 11, w: 3, h: 10, slot: 28 });
+  return h_flex().id("pc-load").flex_none().gap(8).items_center()
+    .tooltip(`This PC: CPU ${p.cpu}%, memory ${p.used.toFixed(1)} of ${p.total.toFixed(1)} GB`)
+    .child(bank("CPU", p.cpu, 70, 90, CPU))
+    .child(bank("MEM", mem, 80, 90, MEM));
+}
 
 export default class WindowControls extends View {
   init(_props, cx) {
@@ -67,10 +82,11 @@ export default class WindowControls extends View {
     const button = (id, child, action, title) => div().id(id).h(26).px(8).flex_none().flex().items_center().justify_center()
       .gap(6).rounded(6).text_size(12.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(child);
+    const pc = pcCells(t);
     const icon = (name) => svg(`mods/tabs/${name}.svg`).size(16);
     // Two equal flex sides keep the staff centred in the strip whatever the buttons on the right take.
     return h_flex().size_full().px(8).gap(2).items_center().bg(t.chrome)
-      .child(div().flex_1().min_w(0))
+      .child(h_flex().flex_1().min_w(0).overflow_hidden().items_center().justify_start().when(Boolean(pc), (el) => el.child(pc)))
       .child(usageStaff(t, this.limits, this.reach(), (on, cx) => this.setHover(on, cx)))
       .child(h_flex().flex_1().min_w(0).gap(2).items_center().justify_end()
         .child(button("files", h_flex().gap(6).items_center().child(svg("mods/files/file.svg").size(14)).child("Files"),
